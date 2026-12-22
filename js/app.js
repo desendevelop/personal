@@ -20,6 +20,7 @@
       message: "Só neste aparelho",
       lastSyncAt: null,
       revealedCode: "",
+      needsSaveCode: false,
     },
   };
 
@@ -159,35 +160,51 @@
     }
   }
 
-  function renderSyncCard() {
-    const creds = state.sync.creds;
-    if (!creds) {
-      return `
-        <section class="card stack">
-          <p class="eyebrow">Qualquer aparelho</p>
-          <h3>Sincronizar histórico</h3>
-          <p class="muted">Crie um código neste aparelho. No outro, abra o mesmo site e entre com esse código. O histórico passa a ser o mesmo.</p>
-          <button class="btn btn-primary btn-block" data-action="sync-create">Criar código</button>
-          <div class="field">
-            <label>Já tenho um código</label>
-            <input type="text" id="sync-code-input" autocomplete="off" placeholder="cole o código aqui">
-          </div>
-          <button class="btn btn-secondary btn-block" data-action="sync-connect">Entrar com código</button>
-        </section>`;
-    }
-    const code = state.sync.revealedCode || "";
+  function renderSyncSetup() {
+    if (state.sync.creds) return "";
     return `
       <section class="card stack">
         <p class="eyebrow">Qualquer aparelho</p>
+        <h3>Ligar sincronização</h3>
+        <p class="muted">Isso se faz uma vez em cada aparelho. Depois, o app envia e busca o histórico sozinho.</p>
+        <button class="btn btn-primary btn-block" data-action="sync-create">Criar código</button>
+        <div class="field">
+          <label>Já tenho um código</label>
+          <input type="text" id="sync-code-input" autocomplete="off" placeholder="cole o código aqui">
+        </div>
+        <button class="btn btn-secondary btn-block" data-action="sync-connect">Entrar com código</button>
+      </section>`;
+  }
+
+  function renderSyncCodeNotice() {
+    if (!state.sync.creds || !state.sync.needsSaveCode) return "";
+    const code = state.sync.revealedCode || syncApi.formatCode(state.sync.creds);
+    return `
+      <section class="card stack">
+        <p class="eyebrow">Guarde este código</p>
+        <h3>Código criado</h3>
+        <p class="muted">Use o mesmo código no outro aparelho. Quem tiver o código vê este histórico.</p>
+        <div class="sync-code">${escapeHtml(code)}</div>
+        <button class="btn btn-secondary btn-block" data-action="sync-copy">Copiar código</button>
+        <button class="btn btn-primary btn-block" data-action="sync-code-saved">Já guardei</button>
+      </section>`;
+  }
+
+  function renderSyncDetails() {
+    if (!state.sync.creds) return renderSyncSetup();
+    const code = state.sync.revealedCode || "";
+    return `
+      <section class="card stack">
+        <p class="eyebrow">Sincronização</p>
         <h3>${escapeHtml(state.sync.message)}</h3>
-        <p class="muted">Guarde o código. Quem tiver o código vê e altera este histórico. Não publique o código.</p>
+        <p class="muted">O histórico sobe e desce sozinho. Use estes botões só se precisar ver o código ou forçar uma atualização.</p>
         ${
           code
-            ? `<div class="sync-code" id="sync-code-value">${escapeHtml(code)}</div>
+            ? `<div class="sync-code">${escapeHtml(code)}</div>
                <button class="btn btn-secondary btn-block" data-action="sync-copy">Copiar código</button>`
             : `<button class="btn btn-ghost btn-block" data-action="sync-reveal">Mostrar código</button>`
         }
-        <button class="btn btn-secondary btn-block" data-action="sync-now">Sincronizar agora</button>
+        <button class="btn btn-secondary btn-block" data-action="sync-now">Atualizar agora</button>
       </section>`;
   }
 
@@ -429,7 +446,8 @@
         <p class="muted">${escapeHtml(state.block.rationale)}</p>
       </section>
 
-      ${renderSyncCard()}
+      ${renderSyncSetup()}
+      ${renderSyncCodeNotice()}
 
       <section class="card stack">
         <p class="eyebrow">Próximo da sequência</p>
@@ -628,7 +646,7 @@
         </div>
       </section>
 
-      ${renderSyncCard()}
+      ${renderSyncDetails()}
 
       <section class="card stack">
         <p class="eyebrow">Backup</p>
@@ -1025,6 +1043,7 @@
         const creds = await syncApi.createVault();
         state.sync.creds = creds;
         state.sync.revealedCode = syncApi.formatCode(creds);
+        state.sync.needsSaveCode = true;
         await syncNow({ push: true, quiet: true });
         toast("Código criado. Copie e guarde.");
         render();
@@ -1039,6 +1058,7 @@
         const creds = await syncApi.connect(input?.value || "");
         state.sync.creds = creds;
         state.sync.revealedCode = "";
+        state.sync.needsSaveCode = false;
         await syncNow({ push: true, quiet: true });
         toast("Aparelho conectado");
         render();
@@ -1063,6 +1083,12 @@
       } catch {
         toast("Copie o código manualmente");
       }
+      return;
+    }
+    if (action === "sync-code-saved") {
+      state.sync.needsSaveCode = false;
+      state.sync.revealedCode = "";
+      render();
       return;
     }
     if (action === "sync-now") {

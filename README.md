@@ -27,7 +27,7 @@ Conta GitHub: [desendevelop](https://github.com/desendevelop) (Design Develop).
 6. Em **Histórico**, revise o que já foi feito e faça backup
 7. Em **Desempenho**, veja os gráficos de cada treino e o status do bloco
 
-No primeiro aparelho, toque em **Criar código** e guarde esse código. Nos outros aparelhos, abra o mesmo site e use **Entrar com código**.
+A ligação é feita uma vez em cada aparelho: no primeiro, **Criar código**; nos outros, **Entrar com código**. Depois disso a sincronização acontece sozinha ao abrir o app e ao salvar um treino. O código e o botão de atualizar ficam no Histórico.
 
 O código é a chave do histórico. Não publique e não compartilhe.
 
