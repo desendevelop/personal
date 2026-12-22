@@ -301,7 +301,7 @@
       <section class="card stack">
         <p class="eyebrow">Qualquer aparelho</p>
         <h3>Ligar sincronização</h3>
-        <p class="muted">Isso se faz uma vez em cada aparelho. Depois, o app envia e busca o histórico sozinho.</p>
+        <p class="muted">Isso se faz uma vez em cada aparelho. Se o código já foi criado no Safari ou em outro aparelho, cole esse código. Não crie outro.</p>
         <button class="btn btn-primary btn-block" data-action="sync-create">Criar código</button>
         <div class="field">
           <label>Já tenho um código</label>
@@ -445,7 +445,7 @@
     view = next;
     $$(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
     render();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    document.querySelector(".app")?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function showPicker() {
@@ -455,7 +455,7 @@
     const label = $("#sync-label");
     if (label) label.textContent = "Escolha o perfil";
     render();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    document.querySelector(".app")?.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function completedSetsCount(sessionLike) {
@@ -1294,7 +1294,7 @@
       }
       await persistDraft();
       render();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      document.querySelector(".app")?.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     if (action === "session-back") {
@@ -1311,7 +1311,7 @@
       }
       await persistDraft();
       render();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      document.querySelector(".app")?.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     if (action === "goto-home") {
