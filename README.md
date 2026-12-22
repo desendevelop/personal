@@ -10,6 +10,7 @@ Conta GitHub: [desendevelop](https://github.com/desendevelop) (Design Develop).
 
 - **Web app** (`index.html`) — uso no celular
 - **Base local** no próprio app (IndexedDB)
+- **Sincronização** por código, para o mesmo histórico em qualquer aparelho
 - Abas: Início, Sessão, Histórico e Desempenho
 - Gráficos de volume, esforço, carga e repetições por treino
 - Critério de permanência no bloco: mínimo 6 semanas, revisão na 8, teto 10
@@ -24,7 +25,9 @@ Conta GitHub: [desendevelop](https://github.com/desendevelop) (Design Develop).
 4. Em **Histórico**, revise o que já foi feito e faça backup
 5. Em **Desempenho**, veja os gráficos de cada treino e o status do bloco
 
-Os dados ficam no aparelho. Não há sincronização com Drive.
+No primeiro aparelho, toque em **Criar código** e guarde esse código. Nos outros aparelhos, abra o mesmo site e use **Entrar com código**.
+
+O código é a chave do histórico. Não publique e não compartilhe.
 
 ## Divisão
 
@@ -44,5 +47,6 @@ Os dados ficam no aparelho. Não há sincronização com Drive.
 - `css/app.css` — UI mobile-first
 - `js/data.js` — perfil, ficha, bloco e seed do A1
 - `js/db.js` — base local IndexedDB
+- `js/sync.js` — sincronização entre aparelhos
 - `js/charts.js` — gráficos
 - `js/app.js` — telas e fluxo

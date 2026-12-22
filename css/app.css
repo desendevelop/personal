@@ -458,6 +458,17 @@ h3 {
   gap: 0.55rem;
 }
 
+.sync-code {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  word-break: break-all;
+  padding: 0.75rem;
+  border-radius: 14px;
+  background: #f4efe7;
+  border: 1px solid var(--line);
+}
+
 @media (max-width: 420px) {
   .set-row {
     grid-template-columns: 36px 1fr;

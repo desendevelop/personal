@@ -2,6 +2,7 @@
   const { workouts, weekdayMap, seedSessions, rules, profile, block: defaultBlock } = window.TreinoData;
   const db = window.TreinoDB;
   const charts = window.TreinoCharts;
+  const syncApi = window.TreinoSync;
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -11,6 +12,13 @@
     block: { ...defaultBlock },
     draft: null,
     ready: false,
+    sync: {
+      creds: null,
+      status: "local",
+      message: "Só neste aparelho",
+      lastSyncAt: null,
+      revealedCode: "",
+    },
   };
 
   let view = "home";
@@ -46,6 +54,14 @@
     return Math.floor(daysBetween(state.block.startedAt, todayISO()) / 7) + 1;
   }
 
+  function compareSessionsAsc(a, b) {
+    return `${a?.date || ""}${a?.id || ""}`.localeCompare(`${b?.date || ""}${b?.id || ""}`);
+  }
+
+  function compareSessionsDesc(a, b) {
+    return compareSessionsAsc(b, a);
+  }
+
   function escapeHtml(value) {
     return String(value ?? "")
       .replaceAll("&", "&amp;")
@@ -54,17 +70,128 @@
       .replaceAll('"', "&quot;");
   }
 
+  function isValidSession(session) {
+    return Boolean(session?.id && session?.date && session?.workoutId && workouts[session.workoutId]);
+  }
+
   async function refreshSessions() {
-    state.sessions = await db.getAllSessions();
+    const rows = await db.getAllSessions();
+    const valid = rows.filter(isValidSession);
+    if (valid.length !== rows.length) await db.replaceAllSessions(valid);
+    state.sessions = valid;
   }
 
   async function persistDraft() {
     await db.setMeta("draft", draft);
   }
 
+  function sessionStamp(session) {
+    return session.updatedAt || `${session.date || ""}T00:00:00.000Z`;
+  }
+
+  function mergeSessions(localSessions, remoteSessions) {
+    const map = new Map();
+    for (const session of [...(remoteSessions || []), ...(localSessions || [])]) {
+      if (!session?.id || !session?.date || !session?.workoutId) continue;
+      const prev = map.get(session.id);
+      if (!prev || sessionStamp(session) >= sessionStamp(prev)) map.set(session.id, session);
+    }
+    return [...map.values()];
+  }
+
+  function setSyncStatus(status, message) {
+    state.sync.status = status;
+    state.sync.message = message;
+    const label = $("#sync-label");
+    if (label) label.textContent = `${message} · PPL 2×`;
+  }
+
+  function historyPayload() {
+    return {
+      updatedAt: new Date().toISOString(),
+      block: state.block,
+      profile,
+      sessions: state.sessions,
+    };
+  }
+
+  async function applyRemote(remote) {
+    if (!remote) return false;
+    const merged = mergeSessions(state.sessions, remote.sessions);
+    const changed =
+      merged.length !== state.sessions.length ||
+      merged.some((session) => {
+        const local = state.sessions.find((item) => item.id === session.id);
+        return !local || sessionStamp(local) !== sessionStamp(session);
+      });
+    if (changed) {
+      await db.replaceAllSessions(merged);
+      await refreshSessions();
+    }
+    if (remote.block?.startedAt && remote.block?.minWeeks) {
+      state.block = { ...defaultBlock, ...remote.block };
+      await db.setMeta("block", state.block);
+    }
+    return changed;
+  }
+
+  async function syncNow({ push = true, quiet = false } = {}) {
+    const creds = syncApi.loadCreds();
+    state.sync.creds = creds;
+    if (!creds) {
+      setSyncStatus("local", "Só neste aparelho");
+      return;
+    }
+    setSyncStatus("syncing", "Sincronizando");
+    try {
+      const remote = await syncApi.pull(creds);
+      await applyRemote(remote);
+      if (push) await syncApi.push(historyPayload(), creds);
+      state.sync.lastSyncAt = new Date().toISOString();
+      await db.setMeta("lastSyncAt", state.sync.lastSyncAt);
+      setSyncStatus("ok", "Sincronizado");
+      if (!quiet) toast("Histórico sincronizado");
+    } catch (err) {
+      setSyncStatus("error", "Sem sincronizar");
+      if (!quiet) toast(err?.message || "Falha ao sincronizar");
+    }
+  }
+
+  function renderSyncCard() {
+    const creds = state.sync.creds;
+    if (!creds) {
+      return `
+        <section class="card stack">
+          <p class="eyebrow">Qualquer aparelho</p>
+          <h3>Sincronizar histórico</h3>
+          <p class="muted">Crie um código neste aparelho. No outro, abra o mesmo site e entre com esse código. O histórico passa a ser o mesmo.</p>
+          <button class="btn btn-primary btn-block" data-action="sync-create">Criar código</button>
+          <div class="field">
+            <label>Já tenho um código</label>
+            <input type="text" id="sync-code-input" autocomplete="off" placeholder="cole o código aqui">
+          </div>
+          <button class="btn btn-secondary btn-block" data-action="sync-connect">Entrar com código</button>
+        </section>`;
+    }
+    const code = state.sync.revealedCode || "";
+    return `
+      <section class="card stack">
+        <p class="eyebrow">Qualquer aparelho</p>
+        <h3>${escapeHtml(state.sync.message)}</h3>
+        <p class="muted">Guarde o código. Quem tiver o código vê e altera este histórico. Não publique o código.</p>
+        ${
+          code
+            ? `<div class="sync-code" id="sync-code-value">${escapeHtml(code)}</div>
+               <button class="btn btn-secondary btn-block" data-action="sync-copy">Copiar código</button>`
+            : `<button class="btn btn-ghost btn-block" data-action="sync-reveal">Mostrar código</button>`
+        }
+        <button class="btn btn-secondary btn-block" data-action="sync-now">Sincronizar agora</button>
+      </section>`;
+  }
+
   function suggestedWorkoutId() {
     const last = [...state.sessions]
-      .sort((a, b) => `${a.date}${a.id}`.localeCompare(`${b.date}${b.id}`))
+      .sort(compareSessionsAsc)
       .at(-1);
     const order = ["A1", "B1", "C1", "D1", "E1", "F1"];
     if (last?.workoutId) {
@@ -77,7 +204,7 @@
   function lastForExercise(workoutId, exerciseId) {
     const sessions = state.sessions
       .filter((s) => s.workoutId === workoutId)
-      .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+      .sort(compareSessionsDesc);
     for (const s of sessions) {
       const hit = s.exercises.find((e) => e.exerciseId === exerciseId);
       if (hit) return { session: s, exercise: hit };
@@ -219,7 +346,7 @@
   function renderHome() {
     const nextId = suggestedWorkoutId();
     const next = workouts[nextId];
-    const last = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id))[0];
+    const last = [...state.sessions].sort(compareSessionsDesc)[0];
     const dayHint = weekdayMap[new Date().getDay()];
     const advice = blockAdvice();
     return `
@@ -231,6 +358,8 @@
         <p class="muted">${escapeHtml(advice.text)}</p>
         <p class="muted">${escapeHtml(state.block.rationale)}</p>
       </section>
+
+      ${renderSyncCard()}
 
       <section class="card stack">
         <p class="eyebrow">Próximo da sequência</p>
@@ -278,7 +407,7 @@
         <ul class="rules muted">
           ${rules.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}
         </ul>
-        <p class="muted">Os dados ficam neste aparelho, na base local do app. Use o backup no Histórico de tempos em tempos.</p>
+        <p class="muted">Com o código de sincronização, o mesmo histórico aparece em qualquer aparelho. O backup JSON continua disponível no Histórico.</p>
       </section>
     `;
   }
@@ -390,7 +519,7 @@
   }
 
   function renderHistory() {
-    const sessions = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    const sessions = [...state.sessions].sort(compareSessionsDesc);
     return `
       <section class="card">
         <p class="eyebrow">Histórico</p>
@@ -429,10 +558,12 @@
         </div>
       </section>
 
+      ${renderSyncCard()}
+
       <section class="card stack">
-        <p class="eyebrow">Backup local</p>
-        <h3>Base neste aparelho</h3>
-        <p class="muted">Exporte um JSON para guardar uma cópia. A importação substitui o histórico atual.</p>
+        <p class="eyebrow">Backup</p>
+        <h3>Cópia de segurança</h3>
+        <p class="muted">Exporte um JSON para guardar uma cópia. A importação substitui o histórico atual e depois sincroniza.</p>
         <div class="backup-row">
           <button class="btn btn-secondary btn-block" data-action="export-json">Baixar backup JSON</button>
           <label class="btn btn-ghost btn-block" for="import-json">Importar backup JSON</label>
@@ -446,7 +577,7 @@
     const w = workouts[perfWorkoutId];
     const sessions = state.sessions
       .filter((s) => s.workoutId === perfWorkoutId)
-      .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+      .sort(compareSessionsAsc);
     if (!perfExerciseId || !w.exercises.some((e) => e.id === perfExerciseId)) {
       perfExerciseId = w.exercises[0].id;
     }
@@ -545,7 +676,7 @@
   function pointsForWorkout(metric) {
     return state.sessions
       .filter((s) => s.workoutId === perfWorkoutId)
-      .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+      .sort(compareSessionsAsc)
       .map((s) => ({
         label: shortDate(s.date),
         value: metric(s),
@@ -557,7 +688,7 @@
     const points = [];
     state.sessions
       .filter((s) => s.workoutId === perfWorkoutId)
-      .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+      .sort(compareSessionsAsc)
       .forEach((s) => {
         const ex = s.exercises.find((e) => e.exerciseId === perfExerciseId);
         if (!ex) return;
@@ -625,6 +756,7 @@
       effort: Number(draft.effort) || null,
       notes: draft.notes || "",
       blockId: state.block.id,
+      updatedAt: new Date().toISOString(),
       exercises: draft.exercises.map((ex) => ({
         exerciseId: ex.exerciseId,
         name: ex.name,
@@ -639,7 +771,8 @@
     draft = null;
     await persistDraft();
     await refreshSessions();
-    toast("Sessão salva na base local");
+    await syncNow({ push: true, quiet: true });
+    toast(state.sync.creds ? "Sessão salva e sincronizada" : "Sessão salva neste aparelho");
     setView("history");
   }
 
@@ -665,6 +798,7 @@
       await db.setMeta("block", state.block);
     }
     await refreshSessions();
+    await syncNow({ push: true, quiet: true });
     toast("Backup importado");
     render();
   }
@@ -796,6 +930,56 @@
       render();
       return;
     }
+    if (action === "sync-create") {
+      try {
+        const creds = await syncApi.createVault();
+        state.sync.creds = creds;
+        state.sync.revealedCode = syncApi.formatCode(creds);
+        await syncNow({ push: true, quiet: true });
+        toast("Código criado. Copie e guarde.");
+        render();
+      } catch (err) {
+        toast(err?.message || "Não foi possível criar o código");
+      }
+      return;
+    }
+    if (action === "sync-connect") {
+      const input = $("#sync-code-input");
+      try {
+        const creds = await syncApi.connect(input?.value || "");
+        state.sync.creds = creds;
+        state.sync.revealedCode = "";
+        await syncNow({ push: true, quiet: true });
+        toast("Aparelho conectado");
+        render();
+      } catch (err) {
+        toast(err?.message || "Não foi possível entrar com esse código");
+      }
+      return;
+    }
+    if (action === "sync-reveal") {
+      const creds = syncApi.loadCreds();
+      if (!creds) return;
+      state.sync.revealedCode = syncApi.formatCode(creds);
+      render();
+      return;
+    }
+    if (action === "sync-copy") {
+      const code = state.sync.revealedCode || (state.sync.creds ? syncApi.formatCode(state.sync.creds) : "");
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        toast("Código copiado");
+      } catch {
+        toast("Copie o código manualmente");
+      }
+      return;
+    }
+    if (action === "sync-now") {
+      await syncNow({ push: true });
+      render();
+      return;
+    }
     if (action === "export-json") {
       download(
         `treino-hipertrofia-${todayISO()}.json`,
@@ -835,18 +1019,38 @@
     render();
     try {
       const bootState = await db.bootstrap(seedSessions, defaultBlock);
-      state.sessions = bootState.sessions;
+      state.sessions = (bootState.sessions || []).filter(isValidSession);
+      if (state.sessions.length !== (bootState.sessions || []).length) {
+        await db.replaceAllSessions(state.sessions);
+      }
       state.block = bootState.block || { ...defaultBlock };
       draft = bootState.draft || null;
+      state.sync.creds = syncApi.loadCreds();
+      state.sync.lastSyncAt = await db.getMeta("lastSyncAt", null);
       state.ready = true;
+      if (state.sync.creds) setSyncStatus("syncing", "Sincronizando");
+      else setSyncStatus("local", "Só neste aparelho");
       render();
+      if (state.sync.creds) {
+        await syncNow({ push: true, quiet: true });
+        render();
+      }
     } catch (err) {
-      $("#view").innerHTML = `<section class="card stack"><h2>Falha ao abrir a base local</h2><p class="muted">${escapeHtml(err?.message || err)}</p></section>`;
+      state.ready = true;
+      $("#view").innerHTML = `<section class="card stack"><h2>Falha ao abrir o histórico</h2><p class="muted">${escapeHtml(err?.message || err)}</p></section>`;
     }
   }
 
   window.addEventListener("resize", () => {
     if (view === "performance") drawPerformanceCharts();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.ready && syncApi.loadCreds()) {
+      syncNow({ push: false, quiet: true }).then(() => {
+        if (view !== "session") render();
+      });
+    }
   });
 
   boot();
