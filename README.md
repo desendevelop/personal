@@ -23,7 +23,7 @@ Conta GitHub: [desendevelop](https://github.com/desendevelop) (Design Develop).
 2. Escolha o perfil **DENES** ou **Marília**
 3. No perfil do DENES, em **Início**, comece o próximo treino da sequência
 4. A Marília fica em **Aguardando treino** até a ficha dela ser montada
-5. Em **Sessão**, registre uma série por vez: carga, reps e confirmar. A carga pode mudar de uma série para outra
+5. Em **Sessão**, registre uma série por vez: carga, reps e confirmar. Abaixo aparecem os próximos exercícios. Se o aparelho estiver ocupado, use as sugestões de troca
 6. Em **Histórico**, revise o que já foi feito e faça backup
 7. Em **Desempenho**, veja os gráficos de cada treino e o status do bloco
 

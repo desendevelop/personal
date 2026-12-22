@@ -126,17 +126,27 @@
     };
   }
 
+  function plannedExercise(workoutId, exerciseId, index) {
+    const plan = workouts[workoutId];
+    return plan?.exercises.find((item) => item.id === exerciseId) || plan?.exercises[index] || null;
+  }
+
   function normalizeDraft(current) {
     if (!current?.workoutId || !workouts[current.workoutId]) return current;
     const plan = workouts[current.workoutId];
     const exercises = plan.exercises.map((item, idx) => {
       const existing =
-        (current.exercises || []).find((ex) => ex.exerciseId === item.id) || current.exercises?.[idx] || {};
+        current.exercises?.[idx] ||
+        (current.exercises || []).find((ex) => ex.slotId === item.id || ex.exerciseId === item.id) ||
+        {};
       return normalizeExercise(
         {
           ...existing,
+          slotId: item.id,
           exerciseId: item.id,
+          originalName: item.name,
           name: existing.name || item.name,
+          substitutedFrom: existing.substitutedFrom || "",
           setsPlanned: item.sets,
           repsRange: existing.repsRange || item.reps,
           type: existing.type || item.type,
@@ -393,8 +403,11 @@
         const loadKg = peakLoad(loads);
         const loadLabel = prevEx?.loadLabel || (loadKg !== "" ? `${loadKg} kg` : "");
         return {
+          slotId: ex.id,
           exerciseId: ex.id,
+          originalName: ex.name,
           name: ex.name,
+          substitutedFrom: "",
           setsPlanned: ex.sets,
           repsRange: ex.reps,
           type: ex.type,
@@ -740,6 +753,7 @@
             <p class="eyebrow">Série ${sIdx + 1} de ${ex.sets.length}</p>
             <h3>${escapeHtml(ex.name)}</h3>
             <p class="muted">${ex.setsPlanned}×${ex.repsRange} · ${ex.type === "compound" ? "composto ~2–3 min" : "isolador ~60–90 s"}</p>
+            ${ex.substitutedFrom ? `<p class="chip">No lugar de ${escapeHtml(ex.substitutedFrom)}</p>` : ""}
           </div>
           <div class="meta">${escapeHtml(ex.note || "")}</div>
         </div>
@@ -766,6 +780,9 @@
         </div>
       </section>
 
+      ${renderUpcomingExercises(draft)}
+      ${renderSubstituteOptions(draft.workoutId, ex)}
+
       <div class="session-actions">
         <button class="btn btn-primary btn-block" data-action="confirm-set">${
           lastExercise && lastSet ? "Confirmar série e fechar" : lastSet ? "Confirmar e próximo exercício" : "Confirmar série"
@@ -774,6 +791,62 @@
         <button class="btn btn-ghost btn-block" data-action="cancel-session">Cancelar sessão</button>
       </div>
     `;
+  }
+
+  function renderSubstituteOptions(workoutId, ex) {
+    const planned = plannedExercise(workoutId, ex.slotId || ex.exerciseId);
+    const options = planned?.substitutes || [];
+    if (!options.length) return "";
+    return `
+      <section class="card stack">
+        <details class="subs">
+          <summary>Trocar este exercício</summary>
+          <p class="muted">Se a academia estiver lotada ou o aparelho não estiver livre, use uma destas opções no mesmo padrão de movimento.</p>
+          <div class="sub-list">
+            ${options
+              .map(
+                (name) => `
+              <button class="btn btn-secondary btn-block" data-action="swap-exercise" data-name="${escapeHtml(name)}">${escapeHtml(name)}</button>`
+              )
+              .join("")}
+            ${
+              ex.substitutedFrom
+                ? `<button class="btn btn-ghost btn-block" data-action="restore-exercise">Voltar para ${escapeHtml(ex.originalName || ex.substitutedFrom)}</button>`
+                : ""
+            }
+          </div>
+        </details>
+      </section>`;
+  }
+
+  function renderUpcomingExercises(currentDraft) {
+    const upcoming = currentDraft.exercises.slice(currentDraft.currentExercise + 1);
+    const current = currentDraft.exercises[currentDraft.currentExercise];
+    const setsLeft = Math.max(0, (current?.sets.length || 0) - (currentDraft.currentSet + 1));
+    return `
+      <section class="card stack upcoming">
+        <p class="eyebrow">A seguir</p>
+        ${
+          setsLeft
+            ? `<p class="muted">Ainda faltam ${setsLeft} ${setsLeft === 1 ? "série" : "séries"} deste exercício.</p>`
+            : ""
+        }
+        ${
+          upcoming.length
+            ? `<ol class="upcoming-list">
+                ${upcoming
+                  .map(
+                    (item, i) => `
+                  <li>
+                    <strong>${currentDraft.currentExercise + i + 2}. ${escapeHtml(item.name)}</strong>
+                    <span class="muted">${item.setsPlanned}×${item.repsRange}</span>
+                  </li>`
+                  )
+                  .join("")}
+              </ol>`
+            : `<p class="muted">Este é o último exercício. Depois de confirmar, fecha a sessão.</p>`
+        }
+      </section>`;
   }
 
   function renderHistory() {
@@ -803,7 +876,7 @@
                           ${s.exercises
                             .map(
                               (e) =>
-                                `<li><strong>${escapeHtml(e.name)}</strong>: ${escapeHtml(formatExerciseLog(e))}${e.decision ? ` — ${escapeHtml(e.decision)}` : ""}</li>`
+                                `<li><strong>${escapeHtml(e.name)}</strong>${e.substitutedFrom ? ` <span class="muted">(no lugar de ${escapeHtml(e.substitutedFrom)})</span>` : ""}: ${escapeHtml(formatExerciseLog(e))}${e.decision ? ` — ${escapeHtml(e.decision)}` : ""}</li>`
                             )
                             .join("")}
                         </ul>
@@ -1032,7 +1105,10 @@
         const peak = peakLoad(loads);
         return {
           exerciseId: ex.exerciseId,
+          slotId: ex.slotId || ex.exerciseId,
           name: ex.name,
+          originalName: ex.originalName || ex.name,
+          substitutedFrom: ex.substitutedFrom || "",
           loadLabel: ex.loadLabel || (peak !== "" ? `${peak} kg` : ""),
           loadKg: peak === "" ? null : peak,
           loads,
@@ -1181,6 +1257,32 @@
     if (action === "resume-draft") {
       draft = normalizeDraft(draft);
       setView("session");
+      return;
+    }
+    if (action === "swap-exercise") {
+      draft = normalizeDraft(draft);
+      const current = draft.exercises[draft.currentExercise];
+      const nextName = btn.dataset.name;
+      if (!nextName || nextName === current.name) return;
+      current.name = nextName;
+      current.substitutedFrom = current.originalName || current.substitutedFrom;
+      if (isBlank(current.sets[draft.currentSet])) {
+        current.loads[draft.currentSet] = "";
+        current.loadLabel = "";
+      }
+      await persistDraft();
+      render();
+      toast(`Trocado para ${nextName}`);
+      return;
+    }
+    if (action === "restore-exercise") {
+      draft = normalizeDraft(draft);
+      const current = draft.exercises[draft.currentExercise];
+      current.name = current.originalName || current.name;
+      current.substitutedFrom = "";
+      await persistDraft();
+      render();
+      toast("Exercício da ficha restaurado");
       return;
     }
     if (action === "confirm-set") {
