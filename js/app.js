@@ -355,7 +355,7 @@
       <div class="profile-grid">
         <button class="profile-card" data-action="pick-profile" data-id="denes">
           <span class="eyebrow">Treino ativo</span>
-          <strong>Dênis</strong>
+          <strong>DENES</strong>
           <span class="muted">PPL 2× · hipertrofia</span>
         </button>
         <button class="profile-card waiting" data-action="pick-profile" data-id="marilia">
@@ -371,7 +371,7 @@
       <section class="card stack">
         <p class="eyebrow">Marília</p>
         <h2>Aguardando treino</h2>
-        <p class="muted">A ficha da Marília entra aqui quando o treino dela for montado. Por enquanto, o acompanhamento ativo é o do Dênis.</p>
+        <p class="muted">A ficha da Marília entra aqui quando o treino dela for montado.</p>
         <button class="btn btn-primary btn-block" data-action="back-picker">Voltar aos perfis</button>
       </section>`;
   }
@@ -414,7 +414,7 @@
         <div class="row wrap" style="justify-content:space-between">
           <div>
             <p class="eyebrow">Perfil</p>
-            <h2>Dênis</h2>
+            <h2>DENES</h2>
           </div>
           <button class="btn btn-ghost" data-action="back-picker">Trocar</button>
         </div>
@@ -1111,8 +1111,8 @@
     setNavVisible(true);
     if (state.denesLoaded) {
       state.ready = true;
-      if (state.sync.creds) setSyncStatus("ok", state.sync.message === "Sincronizado" ? "Sincronizado" : "Dênis");
-      else setSyncStatus("local", "Dênis · só neste aparelho");
+      if (state.sync.creds) setSyncStatus("ok", state.sync.message === "Sincronizado" ? "Sincronizado" : "DENES");
+      else setSyncStatus("local", "DENES · só neste aparelho");
       render();
       return;
     }
@@ -1131,7 +1131,7 @@
       state.ready = true;
       state.denesLoaded = true;
       if (state.sync.creds) setSyncStatus("syncing", "Sincronizando");
-      else setSyncStatus("local", "Dênis · só neste aparelho");
+      else setSyncStatus("local", "DENES · só neste aparelho");
       render();
       if (state.sync.creds) {
         await syncNow({ push: true, quiet: true });
