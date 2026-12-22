@@ -1,7 +1,11 @@
 (() => {
-  const DB_NAME = "treino-hipertrofia";
+  let DB_NAME = "treino-hipertrofia";
   const DB_VERSION = 1;
   const LEGACY_KEY = "treino-hipertrofia-v1";
+
+  function useProfile(profileId) {
+    DB_NAME = profileId === "marilia" ? "treino-hipertrofia-marilia" : "treino-hipertrofia";
+  }
 
   function openDb() {
     return new Promise((resolve, reject) => {
@@ -95,12 +99,12 @@
     }
   }
 
-  async function bootstrap(seedSessions, defaultBlock) {
+  async function bootstrap(seedSessions, defaultBlock, { useLegacy = false } = {}) {
     const existing = await getAllSessions();
     const seeded = await getMeta("seeded", false);
 
     if (!existing.length) {
-      const legacy = readLegacy();
+      const legacy = useLegacy ? readLegacy() : null;
       const fromLegacy = Array.isArray(legacy?.sessions) ? legacy.sessions : [];
       const source = fromLegacy.length ? fromLegacy : seedSessions;
       await replaceAllSessions(source);
@@ -122,6 +126,7 @@
   }
 
   window.TreinoDB = {
+    useProfile,
     getMeta,
     setMeta,
     getAllSessions,

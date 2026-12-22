@@ -1,5 +1,12 @@
 (() => {
-  const { workouts, weekdayMap, seedSessions, rules, profile, block: defaultBlock } = window.TreinoData;
+  const programs = window.TreinoData.profiles;
+  let program = programs.denes;
+  let workouts = program.workouts;
+  let weekdayMap = program.weekdayMap;
+  let seedSessions = program.seedSessions;
+  let rules = program.rules;
+  let profile = program.profile;
+  let defaultBlock = program.block;
   const db = window.TreinoDB;
   const charts = window.TreinoCharts;
   const syncApi = window.TreinoSync;
@@ -13,7 +20,7 @@
     draft: null,
     ready: false,
     profileId: null,
-    denesLoaded: false,
+    loadedProfileId: null,
     sync: {
       creds: null,
       status: "local",
@@ -234,7 +241,7 @@
     state.sync.status = status;
     state.sync.message = message;
     const label = $("#sync-label");
-    if (label) label.textContent = `${message} · PPL 2×`;
+    if (label) label.textContent = `${message} · ${program.shortSplit}`;
   }
 
   function historyPayload() {
@@ -340,12 +347,12 @@
     const last = [...state.sessions]
       .sort(compareSessionsAsc)
       .at(-1);
-    const order = ["A1", "B1", "C1", "D1", "E1", "F1"];
+    const order = program.order;
     if (last?.workoutId) {
       const i = order.indexOf(last.workoutId);
-      return order[(i + 1) % order.length];
+      if (i >= 0) return order[(i + 1) % order.length];
     }
-    return weekdayMap[new Date().getDay()] || "A1";
+    return weekdayMap[new Date().getDay()] || order[0];
   }
 
   function lastForExercise(workoutId, exerciseId) {
@@ -497,7 +504,7 @@
         title: `Semana ${week} de ${maxWeeks} — manter o bloco`,
         text: missing.length
           ? `Ainda falta registrar ${missing.join(", ")}. O bloco só entra em revisão depois de ${minWeeks} semanas e com histórico de todos os treinos.`
-          : `Mínimo de ${minWeeks} semanas neste PPL. Continue a progressão dupla e registre cada sessão.`,
+          : `Mínimo de ${minWeeks} semanas neste bloco. Continue a progressão dupla e registre cada sessão.`,
       };
     }
 
@@ -537,22 +544,12 @@
           <strong>DENES</strong>
           <span class="muted">PPL 2× · hipertrofia</span>
         </button>
-        <button class="profile-card waiting" data-action="pick-profile" data-id="marilia">
-          <span class="eyebrow">Em preparação</span>
+        <button class="profile-card" data-action="pick-profile" data-id="marilia">
+          <span class="eyebrow">Treino ativo</span>
           <strong>Marília</strong>
-          <span class="muted">Aguardando treino</span>
+          <span class="muted">Inferiores / Superiores · 6 dias</span>
         </button>
       </div>`;
-  }
-
-  function renderWaiting() {
-    return `
-      <section class="card stack">
-        <p class="eyebrow">Marília</p>
-        <h2>Aguardando treino</h2>
-        <p class="muted">A ficha da Marília entra aqui quando o treino dela for montado.</p>
-        <button class="btn btn-primary btn-block" data-action="back-picker">Voltar aos perfis</button>
-      </section>`;
   }
 
   function render() {
@@ -561,13 +558,6 @@
       document.body.classList.remove("session-live");
       setNavVisible(false);
       root.innerHTML = renderPicker();
-      bindView();
-      return;
-    }
-    if (view === "waiting") {
-      document.body.classList.remove("session-live");
-      setNavVisible(false);
-      root.innerHTML = renderWaiting();
       bindView();
       return;
     }
@@ -596,7 +586,7 @@
         <div class="row wrap" style="justify-content:space-between">
           <div>
             <p class="eyebrow">Perfil</p>
-            <h2>DENES</h2>
+            <h2>${escapeHtml(program.name)}</h2>
           </div>
           <button class="btn btn-ghost" data-action="back-picker">Trocar</button>
         </div>
@@ -618,6 +608,7 @@
         <p class="eyebrow">Próximo da sequência</p>
         <h2>${next.name}</h2>
         <p class="muted">${next.focus} · ${next.totalSets} séries</p>
+        ${next.objective ? `<p class="muted">${escapeHtml(next.objective)}</p>` : ""}
         ${next.caution ? `<p class="chip warn">${next.caution}</p>` : ""}
         ${
           draft
@@ -656,7 +647,11 @@
       <section class="card">
         <p class="eyebrow">Perfil</p>
         <h3>${escapeHtml(profile.goal)}</h3>
-        <p class="muted">${profile.heightM} m · ${profile.weightKg} kg · ${profile.split}</p>
+        <p class="muted">${
+          profile.heightM && profile.weightKg
+            ? `${profile.heightM} m · ${profile.weightKg} kg · ${profile.split}`
+            : `${profile.split} · ${profile.frequency}`
+        }</p>
         <ul class="rules muted">
           ${rules.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}
         </ul>
@@ -745,6 +740,7 @@
         </div>
         <div class="progress-bar"><span style="width:${pct}%"></span></div>
         ${w.caution && idx === 0 && sIdx === 0 ? `<p class="chip warn">${w.caution}</p>` : ""}
+        ${w.objective && idx === 0 && sIdx === 0 ? `<p class="muted">${escapeHtml(w.objective)}</p>` : ""}
       </section>
 
       <section class="card exercise" data-ex-index="${idx}">
@@ -1227,15 +1223,7 @@
     const action = btn.dataset.action;
 
     if (action === "pick-profile") {
-      if (btn.dataset.id === "marilia") {
-        state.profileId = "marilia";
-        view = "waiting";
-        const label = $("#sync-label");
-        if (label) label.textContent = "Marília · aguardando treino";
-        render();
-        return;
-      }
-      await enterDenes();
+      await enterProfile(btn.dataset.id);
       return;
     }
     if (action === "back-picker") {
@@ -1454,7 +1442,7 @@
 
   $$(".nav button").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (state.profileId !== "denes") return;
+      if (!state.profileId || !programs[state.profileId]) return;
       if (btn.dataset.view === "session" && !draft) {
         toast("Abra um treino pelo início");
         setView("home");
@@ -1469,21 +1457,40 @@
     });
   });
 
-  async function enterDenes() {
-    state.profileId = "denes";
+  function activateProgram(profileId) {
+    program = programs[profileId] || programs.denes;
+    workouts = program.workouts;
+    weekdayMap = program.weekdayMap;
+    seedSessions = program.seedSessions;
+    rules = program.rules;
+    profile = program.profile;
+    defaultBlock = program.block;
+    db.useProfile(program.id);
+    syncApi.useProfile(program.id);
+    perfWorkoutId = program.order[0];
+    perfExerciseId = null;
+  }
+
+  async function enterProfile(profileId) {
+    if (!programs[profileId]) return;
+    if (state.profileId && state.profileId !== profileId && view === "session") {
+      syncDraftMetaFromDom();
+      await persistDraft();
+    }
+    activateProgram(profileId);
+    state.profileId = profileId;
     view = "home";
     setNavVisible(true);
-    if (state.denesLoaded) {
-      state.ready = true;
-      if (state.sync.creds) setSyncStatus("ok", state.sync.message === "Sincronizado" ? "Sincronizado" : "DENES");
-      else setSyncStatus("local", "DENES · só neste aparelho");
-      render();
-      return;
-    }
     state.ready = false;
+    state.sessions = [];
+    state.block = { ...defaultBlock };
+    draft = null;
+    state.sync.creds = null;
+    state.sync.revealedCode = "";
+    state.sync.needsSaveCode = false;
     render();
     try {
-      const bootState = await db.bootstrap(seedSessions, defaultBlock);
+      const bootState = await db.bootstrap(seedSessions, defaultBlock, { useLegacy: profileId === "denes" });
       state.sessions = (bootState.sessions || []).filter(isValidSession);
       if (state.sessions.length !== (bootState.sessions || []).length) {
         await db.replaceAllSessions(state.sessions);
@@ -1493,9 +1500,9 @@
       state.sync.creds = syncApi.loadCreds();
       state.sync.lastSyncAt = await db.getMeta("lastSyncAt", null);
       state.ready = true;
-      state.denesLoaded = true;
+      state.loadedProfileId = profileId;
       if (state.sync.creds) setSyncStatus("syncing", "Sincronizando");
-      else setSyncStatus("local", "DENES · só neste aparelho");
+      else setSyncStatus("local", `${program.name} · só neste aparelho`);
       render();
       if (state.sync.creds) {
         await syncNow({ push: true, quiet: true });
@@ -1519,7 +1526,7 @@
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.profileId === "denes" && state.ready && syncApi.loadCreds()) {
+    if (document.visibilityState === "visible" && state.profileId && state.ready && syncApi.loadCreds()) {
       syncNow({ push: false, quiet: true }).then(() => {
         if (view !== "session") render();
       });

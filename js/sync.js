@@ -1,6 +1,10 @@
 (() => {
   const BASE = "https://mantledb.sh/v2";
-  const CREDS_KEY = "treino-sync-creds-v1";
+  let CREDS_KEY = "treino-sync-creds-v1";
+
+  function useProfile(profileId) {
+    CREDS_KEY = profileId === "marilia" ? "treino-sync-creds-marilia-v1" : "treino-sync-creds-v1";
+  }
   const MAX_BYTES = 58000;
 
   function loadCreds() {
@@ -194,6 +198,7 @@
   }
 
   window.TreinoSync = {
+    useProfile,
     loadCreds,
     saveCreds,
     clearCreds,
