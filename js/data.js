@@ -188,4 +188,15 @@ window.TreinoData = {
     "Compostos ~2–3 min · Isoladores ~60–90 s.",
     "Não aumentar volume sem evolução e recuperação justificarem.",
   ],
+
+  block: {
+    id: "bloco-1-ppl",
+    name: "Bloco 1 — PPL 2×",
+    startedAt: "2026-12-21",
+    minWeeks: 6,
+    reviewWeeks: 8,
+    maxWeeks: 10,
+    rationale:
+      "Ficar 6 a 10 semanas neste bloco. Trocar antes disso só com dor, estagnação clara ou recuperação ruim.",
+  },
 };

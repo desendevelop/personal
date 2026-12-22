@@ -1,31 +1,30 @@
-# Treino Hipertrofia
+# Personal — Treino Hipertrofia
 
-Acompanhamento de musculação (PPL 2×) com web app para anotar cargas e reps durante o treino.
+Acompanhamento de musculação (PPL 2×) com web app para anotar e acompanhar a progressão.
+
+Site: [https://desendevelop.github.io/personal/](https://desendevelop.github.io/personal/)
 
 Conta GitHub: [desendevelop](https://github.com/desendevelop) (Design Develop).
 
 ## O que tem aqui
 
-- **Web app** (`index.html`) — uso no celular na academia, com histórico local
-- Prescrição A1–F1 e regras de progressão dupla
+- **Web app** (`index.html`) — uso no celular
+- **Base local** no próprio app (IndexedDB)
+- Abas: Início, Sessão, Histórico e Desempenho
+- Gráficos de volume, esforço, carga e repetições por treino
+- Critério de permanência no bloco: mínimo 6 semanas, revisão na 8, teto 10
 - Sessão A1 de 21/12/2026 já seedada
-- Exportação CSV/JSON no formato do diário (para Google Sheets / Excel)
+- Backup JSON no Histórico
 
-## Como usar no celular
+## Como usar
 
-1. Abra o GitHub Pages do repositório (depois do deploy) **ou** abra `index.html` no navegador
-2. Em **Início**, comece o próximo treino da sequência (hoje: **B1 — Pull**)
-3. Ajuste carga e reps com os botões +/−
-4. Salve a sessão
-5. Em **Exportar**, baixe ou copie o CSV para colar no Sheets
+1. Abra [https://desendevelop.github.io/personal/](https://desendevelop.github.io/personal/) no celular
+2. Em **Início**, comece o próximo treino da sequência
+3. Em **Sessão**, registre carga e reps
+4. Em **Histórico**, revise o que já foi feito e faça backup
+5. Em **Desempenho**, veja os gráficos de cada treino e o status do bloco
 
-Os dados ficam no `localStorage` do aparelho. Faça export periódico.
-
-## Google Sheets
-
-Quando o link da planilha no Drive (`felipe.denis`) estiver disponível e o conector Google Sheets estiver ativo nesta conversa do Cursor, o histórico pode ser espelhado na planilha.
-
-Enquanto isso: use **Exportar → CSV**.
+Os dados ficam no aparelho. Não há sincronização com Drive.
 
 ## Divisão
 
@@ -41,11 +40,9 @@ Enquanto isso: use **Exportar → CSV**.
 
 ## Desenvolvimento
 
-Arquivos principais:
-
 - `index.html` — shell
 - `css/app.css` — UI mobile-first
-- `js/data.js` — perfil, ficha e seed do A1
-- `js/app.js` — sessão, histórico e export
-
-Não aumentar volume sem justificativa de evolução e recuperação.
+- `js/data.js` — perfil, ficha, bloco e seed do A1
+- `js/db.js` — base local IndexedDB
+- `js/charts.js` — gráficos
+- `js/app.js` — telas e fluxo
