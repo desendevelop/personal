@@ -20,10 +20,12 @@ Conta GitHub: [desendevelop](https://github.com/desendevelop) (Design Develop).
 ## Como usar
 
 1. Abra [https://desendevelop.github.io/personal/](https://desendevelop.github.io/personal/) no celular
-2. Em **Início**, comece o próximo treino da sequência
-3. Em **Sessão**, registre carga e reps
-4. Em **Histórico**, revise o que já foi feito e faça backup
-5. Em **Desempenho**, veja os gráficos de cada treino e o status do bloco
+2. Escolha o perfil **Dênis** ou **Marília**
+3. No perfil do Dênis, em **Início**, comece o próximo treino da sequência
+4. A Marília fica em **Aguardando treino** até a ficha dela ser montada
+5. Em **Sessão**, registre carga e reps
+6. Em **Histórico**, revise o que já foi feito e faça backup
+7. Em **Desempenho**, veja os gráficos de cada treino e o status do bloco
 
 No primeiro aparelho, toque em **Criar código** e guarde esse código. Nos outros aparelhos, abra o mesmo site e use **Entrar com código**.
 

@@ -12,6 +12,8 @@
     block: { ...defaultBlock },
     draft: null,
     ready: false,
+    profileId: null,
+    denesLoaded: false,
     sync: {
       creds: null,
       status: "local",
@@ -268,9 +270,23 @@
     toast._t = setTimeout(() => el.classList.remove("show"), 2200);
   }
 
+  function setNavVisible(visible) {
+    $("#main-nav")?.classList.toggle("hidden", !visible);
+  }
+
   function setView(next) {
     view = next;
     $$(".nav button").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function showPicker() {
+    state.profileId = null;
+    view = "picker";
+    setNavVisible(false);
+    const label = $("#sync-label");
+    if (label) label.textContent = "Escolha o perfil";
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -329,12 +345,56 @@
     };
   }
 
+  function renderPicker() {
+    return `
+      <section class="card stack">
+        <p class="eyebrow">Quem vai treinar</p>
+        <h2>Escolha o perfil</h2>
+        <p class="muted">Cada pessoa entra no próprio acompanhamento.</p>
+      </section>
+      <div class="profile-grid">
+        <button class="profile-card" data-action="pick-profile" data-id="denes">
+          <span class="eyebrow">Treino ativo</span>
+          <strong>Dênis</strong>
+          <span class="muted">PPL 2× · hipertrofia</span>
+        </button>
+        <button class="profile-card waiting" data-action="pick-profile" data-id="marilia">
+          <span class="eyebrow">Em preparação</span>
+          <strong>Marília</strong>
+          <span class="muted">Aguardando treino</span>
+        </button>
+      </div>`;
+  }
+
+  function renderWaiting() {
+    return `
+      <section class="card stack">
+        <p class="eyebrow">Marília</p>
+        <h2>Aguardando treino</h2>
+        <p class="muted">A ficha da Marília entra aqui quando o treino dela for montado. Por enquanto, o acompanhamento ativo é o do Dênis.</p>
+        <button class="btn btn-primary btn-block" data-action="back-picker">Voltar aos perfis</button>
+      </section>`;
+  }
+
   function render() {
     const root = $("#view");
+    if (view === "picker") {
+      setNavVisible(false);
+      root.innerHTML = renderPicker();
+      bindView();
+      return;
+    }
+    if (view === "waiting") {
+      setNavVisible(false);
+      root.innerHTML = renderWaiting();
+      bindView();
+      return;
+    }
     if (!state.ready) {
       root.innerHTML = `<section class="card"><p class="muted">Carregando base local…</p></section>`;
       return;
     }
+    setNavVisible(true);
     if (view === "home") root.innerHTML = renderHome();
     if (view === "session") root.innerHTML = renderSession();
     if (view === "history") root.innerHTML = renderHistory();
@@ -350,6 +410,16 @@
     const dayHint = weekdayMap[new Date().getDay()];
     const advice = blockAdvice();
     return `
+      <section class="card stack">
+        <div class="row wrap" style="justify-content:space-between">
+          <div>
+            <p class="eyebrow">Perfil</p>
+            <h2>Dênis</h2>
+          </div>
+          <button class="btn btn-ghost" data-action="back-picker">Trocar</button>
+        </div>
+      </section>
+
       <section class="card stack">
         <p class="eyebrow">Bloco atual</p>
         <h2>${escapeHtml(state.block.name)}</h2>
@@ -874,6 +944,26 @@
     const btn = e.currentTarget;
     const action = btn.dataset.action;
 
+    if (action === "pick-profile") {
+      if (btn.dataset.id === "marilia") {
+        state.profileId = "marilia";
+        view = "waiting";
+        const label = $("#sync-label");
+        if (label) label.textContent = "Marília · aguardando treino";
+        render();
+        return;
+      }
+      await enterDenes();
+      return;
+    }
+    if (action === "back-picker") {
+      if (view === "session") {
+        syncDraftMetaFromDom();
+        await persistDraft();
+      }
+      showPicker();
+      return;
+    }
     if (action === "start") {
       if (draft && !confirm("Há uma sessão aberta. Começar outra e descartar o rascunho?")) return;
       draft = emptyDraft(btn.dataset.id);
@@ -1001,6 +1091,7 @@
 
   $$(".nav button").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      if (state.profileId !== "denes") return;
       if (btn.dataset.view === "session" && !draft) {
         toast("Abra um treino pelo início");
         setView("home");
@@ -1014,8 +1105,18 @@
     });
   });
 
-  async function boot() {
-    $("#today-label").textContent = formatDate(todayISO());
+  async function enterDenes() {
+    state.profileId = "denes";
+    view = "home";
+    setNavVisible(true);
+    if (state.denesLoaded) {
+      state.ready = true;
+      if (state.sync.creds) setSyncStatus("ok", state.sync.message === "Sincronizado" ? "Sincronizado" : "Dênis");
+      else setSyncStatus("local", "Dênis · só neste aparelho");
+      render();
+      return;
+    }
+    state.ready = false;
     render();
     try {
       const bootState = await db.bootstrap(seedSessions, defaultBlock);
@@ -1028,8 +1129,9 @@
       state.sync.creds = syncApi.loadCreds();
       state.sync.lastSyncAt = await db.getMeta("lastSyncAt", null);
       state.ready = true;
+      state.denesLoaded = true;
       if (state.sync.creds) setSyncStatus("syncing", "Sincronizando");
-      else setSyncStatus("local", "Só neste aparelho");
+      else setSyncStatus("local", "Dênis · só neste aparelho");
       render();
       if (state.sync.creds) {
         await syncNow({ push: true, quiet: true });
@@ -1037,8 +1139,15 @@
       }
     } catch (err) {
       state.ready = true;
-      $("#view").innerHTML = `<section class="card stack"><h2>Falha ao abrir o histórico</h2><p class="muted">${escapeHtml(err?.message || err)}</p></section>`;
+      $("#view").innerHTML = `<section class="card stack"><h2>Falha ao abrir o histórico</h2><p class="muted">${escapeHtml(err?.message || err)}</p><button class="btn btn-primary" data-action="back-picker">Voltar aos perfis</button></section>`;
+      bindView();
     }
+  }
+
+  async function boot() {
+    $("#today-label").textContent = formatDate(todayISO());
+    state.ready = true;
+    showPicker();
   }
 
   window.addEventListener("resize", () => {
@@ -1046,7 +1155,7 @@
   });
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible" && state.ready && syncApi.loadCreds()) {
+    if (document.visibilityState === "visible" && state.profileId === "denes" && state.ready && syncApi.loadCreds()) {
       syncNow({ push: false, quiet: true }).then(() => {
         if (view !== "session") render();
       });
