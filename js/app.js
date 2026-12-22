@@ -77,10 +77,128 @@
     return Boolean(session?.id && session?.date && session?.workoutId && workouts[session.workoutId]);
   }
 
+  function isBlank(value) {
+    return value == null || String(value).trim() === "";
+  }
+
+  function peakLoad(loads) {
+    const nums = (loads || []).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    return nums.length ? Math.max(...nums) : "";
+  }
+
+  function normalizeExercise(ex, plannedSets) {
+    const sourceSets = Array.isArray(ex?.sets) ? ex.sets : [];
+    const sourceLoads = Array.isArray(ex?.loads) ? ex.loads : [];
+    const n = Math.max(plannedSets || 0, sourceSets.length, sourceLoads.length);
+    const sets = [];
+    const loads = [];
+    for (let i = 0; i < n; i += 1) {
+      const raw = sourceSets[i];
+      if (raw && typeof raw === "object") {
+        sets.push(isBlank(raw.reps) ? "" : raw.reps);
+        loads.push(isBlank(raw.loadKg) ? "" : raw.loadKg);
+      } else {
+        sets.push(isBlank(raw) ? "" : raw);
+        if (!isBlank(sourceLoads[i])) loads.push(sourceLoads[i]);
+        else if (!isBlank(ex?.loadKg)) loads.push(ex.loadKg);
+        else loads.push("");
+      }
+    }
+    const peak = peakLoad(loads);
+    return {
+      ...ex,
+      sets,
+      loads,
+      loadKg: peak === "" ? (ex?.loadKg ?? "") : peak,
+      loadLabel: ex?.loadLabel || "",
+    };
+  }
+
+  function normalizeSession(session) {
+    if (!session) return session;
+    const plan = workouts[session.workoutId];
+    return {
+      ...session,
+      exercises: (session.exercises || []).map((ex) => {
+        const planned = plan?.exercises.find((item) => item.id === ex.exerciseId);
+        return normalizeExercise(ex, Math.max(ex.sets?.length || 0, planned?.sets || 0));
+      }),
+    };
+  }
+
+  function normalizeDraft(current) {
+    if (!current?.workoutId || !workouts[current.workoutId]) return current;
+    const plan = workouts[current.workoutId];
+    const exercises = plan.exercises.map((item, idx) => {
+      const existing =
+        (current.exercises || []).find((ex) => ex.exerciseId === item.id) || current.exercises?.[idx] || {};
+      return normalizeExercise(
+        {
+          ...existing,
+          exerciseId: item.id,
+          name: existing.name || item.name,
+          setsPlanned: item.sets,
+          repsRange: existing.repsRange || item.reps,
+          type: existing.type || item.type,
+          note: existing.note ?? item.note,
+        },
+        item.sets
+      );
+    });
+    const currentExercise = Math.min(
+      Math.max(0, Number(current.currentExercise) || 0),
+      Math.max(0, exercises.length - 1)
+    );
+    const plannedSets = exercises[currentExercise]?.sets.length || 1;
+    const currentSet = Math.min(Math.max(0, Number(current.currentSet) || 0), Math.max(0, plannedSets - 1));
+    return {
+      ...current,
+      exercises,
+      currentExercise,
+      currentSet,
+      phase: current.phase === "wrapup" ? "wrapup" : "exercise",
+    };
+  }
+
+  function formatExerciseLog(ex) {
+    const normalized = normalizeExercise(ex);
+    const loads = normalized.loads;
+    const reps = normalized.sets;
+    const sameLoad = loads.length && loads.every((load) => String(load) === String(loads[0]));
+    const label = normalized.loadLabel || (!isBlank(normalized.loadKg) ? `${normalized.loadKg} kg` : "");
+    if (sameLoad) {
+      return `${label} · ${reps.map((r) => (isBlank(r) ? "—" : r)).join(" / ")}`;
+    }
+    return normalized.sets
+      .map((r, i) => {
+        const loadText = !isBlank(loads[i])
+          ? normalized.loadLabel
+            ? `${loads[i]} (${normalized.loadLabel})`
+            : `${loads[i]} kg`
+          : "—";
+        return `S${i + 1} ${loadText} · ${isBlank(r) ? "—" : r}`;
+      })
+      .join(" · ");
+  }
+
+  function exerciseChartLoad(ex) {
+    const peak = peakLoad(normalizeExercise(ex).loads);
+    return peak === "" ? Number(ex?.loadKg) : peak;
+  }
+
+  function sessionNeedsNormalize(session) {
+    return (session.exercises || []).some((ex) => {
+      if (!Array.isArray(ex.loads) || ex.loads.length !== (ex.sets || []).length) return true;
+      return (ex.sets || []).some((set) => set && typeof set === "object");
+    });
+  }
+
   async function refreshSessions() {
     const rows = await db.getAllSessions();
-    const valid = rows.filter(isValidSession);
-    if (valid.length !== rows.length) await db.replaceAllSessions(valid);
+    const validRows = rows.filter(isValidSession);
+    const needsNormalize = validRows.some(sessionNeedsNormalize);
+    const valid = validRows.map(normalizeSession);
+    if (valid.length !== rows.length || needsNormalize) await db.replaceAllSessions(valid);
     state.sessions = valid;
   }
 
@@ -238,15 +356,17 @@
   }
 
   function sessionVolume(session) {
-    return session.exercises.reduce((acc, ex) => {
-      const load = Number(ex.loadKg) || 0;
-      const reps = (ex.sets || []).reduce((sum, r) => sum + (Number(r) || 0), 0);
-      return acc + load * reps;
+    return (session.exercises || []).reduce((acc, ex) => {
+      const normalized = normalizeExercise(ex);
+      return (
+        acc +
+        normalized.sets.reduce((sum, reps, i) => sum + (Number(normalized.loads[i]) || 0) * (Number(reps) || 0), 0)
+      );
     }, 0);
   }
 
   function totalReps(exercise) {
-    return (exercise.sets || []).reduce((sum, r) => sum + (Number(r) || 0), 0);
+    return normalizeExercise(exercise).sets.reduce((sum, r) => sum + (Number(r) || 0), 0);
   }
 
   function emptyDraft(workoutId) {
@@ -259,10 +379,19 @@
       durationMin: "",
       effort: 7,
       notes: "",
+      currentExercise: 0,
+      currentSet: 0,
+      phase: "exercise",
       exercises: w.exercises.map((ex) => {
         const prev = lastForExercise(workoutId, ex.id);
-        const loadKg = prev?.exercise.loadKg ?? "";
-        const loadLabel = prev?.exercise.loadLabel ?? "";
+        const prevEx = prev ? normalizeExercise(prev.exercise, ex.sets) : null;
+        const loads = Array.from({ length: ex.sets }, (_, i) => {
+          if (prevEx && !isBlank(prevEx.loads[i])) return prevEx.loads[i];
+          if (prevEx && !isBlank(prevEx.loadKg)) return prevEx.loadKg;
+          return "";
+        });
+        const loadKg = peakLoad(loads);
+        const loadLabel = prevEx?.loadLabel || (loadKg !== "" ? `${loadKg} kg` : "");
         return {
           exerciseId: ex.id,
           name: ex.name,
@@ -271,7 +400,8 @@
           type: ex.type,
           note: ex.note,
           loadKg,
-          loadLabel: loadLabel || (loadKg !== "" ? `${loadKg} kg` : ""),
+          loadLabel,
+          loads,
           sets: Array.from({ length: ex.sets }, () => ""),
           decision: "",
         };
@@ -309,10 +439,29 @@
   }
 
   function completedSetsCount(sessionLike) {
-    return sessionLike.exercises.reduce(
-      (acc, ex) => acc + ex.sets.filter((r) => r != null && String(r).trim() !== "").length,
-      0
-    );
+    return (sessionLike.exercises || []).reduce((acc, ex) => {
+      const normalized = normalizeExercise(ex);
+      return acc + normalized.sets.filter((r) => !isBlank(r)).length;
+    }, 0);
+  }
+
+  function exerciseIsComplete(ex) {
+    const normalized = normalizeExercise(ex, ex.setsPlanned);
+    return normalized.sets.every((reps, i) => !isBlank(reps) && !isBlank(normalized.loads[i]));
+  }
+
+  function elapsedMinutes(startedAt) {
+    if (!startedAt) return "";
+    return Math.max(1, Math.round((Date.now() - Number(startedAt)) / 60000));
+  }
+
+  function spreadLoadForward(ex, setIndex) {
+    const value = ex.loads[setIndex];
+    if (isBlank(value)) return;
+    for (let i = setIndex + 1; i < ex.loads.length; i += 1) {
+      if (isBlank(ex.sets[i])) ex.loads[i] = value;
+    }
+    ex.loadKg = peakLoad(ex.loads);
   }
 
   function plannedSetsCount(workoutId) {
@@ -396,12 +545,14 @@
   function render() {
     const root = $("#view");
     if (view === "picker") {
+      document.body.classList.remove("session-live");
       setNavVisible(false);
       root.innerHTML = renderPicker();
       bindView();
       return;
     }
     if (view === "waiting") {
+      document.body.classList.remove("session-live");
       setNavVisible(false);
       root.innerHTML = renderWaiting();
       bindView();
@@ -412,6 +563,7 @@
       return;
     }
     setNavVisible(true);
+    document.body.classList.toggle("session-live", view === "session" && Boolean(draft));
     if (view === "home") root.innerHTML = renderHome();
     if (view === "session") root.innerHTML = renderSession();
     if (view === "history") root.innerHTML = renderHistory();
@@ -509,100 +661,118 @@
         </section>`;
     }
 
+    draft = normalizeDraft(draft);
     const w = workouts[draft.workoutId];
     const done = completedSetsCount(draft);
     const total = plannedSetsCount(draft.workoutId);
     const pct = Math.min(100, Math.round((done / total) * 100));
 
+    if (draft.phase === "wrapup") {
+      const durationValue = draft.durationMin === "" ? elapsedMinutes(draft.startedAt) : draft.durationMin;
+      return `
+        <section class="card stack">
+          <div class="row wrap" style="justify-content:space-between">
+            <div>
+              <p class="eyebrow">Fechar sessão</p>
+              <h2>${w.name}</h2>
+            </div>
+            <span class="chip">${done}/${total} séries</span>
+          </div>
+          <div class="progress-bar"><span style="width:${pct}%"></span></div>
+          <div class="grid-2">
+            <div class="field">
+              <label>Data</label>
+              <input type="date" id="session-date" value="${draft.date}">
+            </div>
+            <div class="field">
+              <label>Esforço (1–10)</label>
+              <input type="number" id="session-effort" min="1" max="10" step="1" value="${draft.effort}">
+            </div>
+          </div>
+          <div class="field">
+            <label>Duração (min)</label>
+            <input type="number" id="session-duration" min="1" step="1" value="${durationValue}" placeholder="80">
+          </div>
+          <div class="field">
+            <label>Observações da sessão</label>
+            <textarea id="session-notes" placeholder="Recuperação, dor, execução, ajustes...">${escapeHtml(draft.notes || "")}</textarea>
+          </div>
+          <button class="btn btn-primary btn-block" data-action="finish-session">Salvar sessão</button>
+          <button class="btn btn-secondary btn-block" data-action="session-back">Voltar à última série</button>
+          <button class="btn btn-ghost btn-block" data-action="cancel-session">Cancelar sessão</button>
+        </section>`;
+    }
+
+    const idx = draft.currentExercise;
+    const sIdx = draft.currentSet;
+    const ex = draft.exercises[idx];
+    const prev = lastForExercise(draft.workoutId, ex.exerciseId);
+    const prevSetLoad = prev ? normalizeExercise(prev.exercise).loads[sIdx] : "";
+    const prevSetReps = prev ? normalizeExercise(prev.exercise).sets[sIdx] : "";
+    const prevText = prev
+      ? `Última (${formatDate(prev.session.date)}): ${
+          !isBlank(prevSetLoad) || !isBlank(prevSetReps)
+            ? `${prev.exercise.loadLabel || `${prevSetLoad} kg`} · ${isBlank(prevSetReps) ? "—" : prevSetReps} reps`
+            : formatExerciseLog(prev.exercise)
+        }`
+      : "Sem histórico — baseline: 1ª série no início/meio da faixa, 1–2 reps de reserva.";
+    const { max } = parseRepRange(ex.repsRange);
+    const lastSet = sIdx === ex.sets.length - 1;
+    const lastExercise = idx === draft.exercises.length - 1;
+    const canGoBack = idx > 0 || sIdx > 0;
+
     return `
-      <section class="card stack">
+      <section class="card stack session-head">
         <div class="row wrap" style="justify-content:space-between">
           <div>
-            <p class="eyebrow">Sessão ao vivo</p>
-            <h2>${w.name}</h2>
+            <p class="eyebrow">${w.name}</p>
+            <h2>Exercício ${idx + 1} de ${draft.exercises.length}</h2>
           </div>
           <span class="chip">${done}/${total} séries</span>
         </div>
         <div class="progress-bar"><span style="width:${pct}%"></span></div>
-        <div class="grid-2">
-          <div class="field">
-            <label>Data</label>
-            <input type="date" id="session-date" value="${draft.date}">
-          </div>
-          <div class="field">
-            <label>Esforço (1–10)</label>
-            <input type="number" id="session-effort" min="1" max="10" step="1" value="${draft.effort}">
-          </div>
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label>Duração (min)</label>
-            <input type="number" id="session-duration" min="1" step="1" value="${draft.durationMin}" placeholder="80">
-          </div>
-          <div class="field">
-            <label>Ação</label>
-            <button class="btn btn-secondary btn-block" data-action="cancel-session">Cancelar</button>
-          </div>
-        </div>
-        ${w.caution ? `<p class="chip warn">${w.caution}</p>` : ""}
+        ${w.caution && idx === 0 && sIdx === 0 ? `<p class="chip warn">${w.caution}</p>` : ""}
       </section>
 
-      ${draft.exercises
-        .map((ex, idx) => {
-          const prev = lastForExercise(draft.workoutId, ex.exerciseId);
-          const prevText = prev
-            ? `Última (${formatDate(prev.session.date)}): ${prev.exercise.loadLabel || prev.exercise.loadKg + " kg"} · ${prev.exercise.sets.join(" / ")}`
-            : "Sem histórico — baseline: 1ª série no início/meio da faixa, 1–2 reps de reserva.";
-          const { max } = parseRepRange(ex.repsRange);
-          return `
-          <section class="card exercise" data-ex-index="${idx}">
-            <div class="exercise-head">
-              <div>
-                <p class="eyebrow">Exercício ${idx + 1}</p>
-                <h3>${escapeHtml(ex.name)}</h3>
-                <p class="muted">${ex.setsPlanned}×${ex.repsRange} · ${ex.type === "compound" ? "composto ~2–3 min" : "isolador ~60–90 s"}</p>
-              </div>
-              <div class="meta">${escapeHtml(ex.note || "")}</div>
-            </div>
-            <div class="prev">${escapeHtml(prevText)}${prev?.exercise.decision ? `<br><strong>Alvo:</strong> ${escapeHtml(prev.exercise.decision)}` : ""}</div>
-            <div class="field">
-              <label>Carga</label>
-              <div class="stepper">
-                <button class="btn-icon" data-action="bump-load" data-ex="${idx}" data-delta="-1">−</button>
-                <input type="number" inputmode="decimal" data-field="loadKg" data-ex="${idx}" value="${ex.loadKg}" step="0.1" placeholder="kg">
-                <button class="btn-icon" data-action="bump-load" data-ex="${idx}" data-delta="1">+</button>
-              </div>
-            </div>
-            <div class="field">
-              <label>Rótulo da carga</label>
-              <input type="text" data-field="loadLabel" data-ex="${idx}" value="${escapeHtml(ex.loadLabel || "")}" placeholder="ex.: 30 kg/lado">
-            </div>
-            <div class="sets">
-              ${ex.sets
-                .map(
-                  (reps, sIdx) => `
-                <div class="set-row">
-                  <div class="set-label">S${sIdx + 1}</div>
-                  <div class="stepper">
-                    <button class="btn-icon" data-action="bump-reps" data-ex="${idx}" data-set="${sIdx}" data-delta="-1">−</button>
-                    <input class="reps-cell" type="number" inputmode="numeric" data-field="reps" data-ex="${idx}" data-set="${sIdx}" value="${reps}" min="0" max="50" placeholder="${max}">
-                    <button class="btn-icon" data-action="bump-reps" data-ex="${idx}" data-set="${sIdx}" data-delta="1">+</button>
-                  </div>
-                </div>`
-                )
-                .join("")}
-            </div>
-          </section>`;
-        })
-        .join("")}
-
-      <section class="card stack">
+      <section class="card exercise" data-ex-index="${idx}">
+        <div class="exercise-head">
+          <div>
+            <p class="eyebrow">Série ${sIdx + 1} de ${ex.sets.length}</p>
+            <h3>${escapeHtml(ex.name)}</h3>
+            <p class="muted">${ex.setsPlanned}×${ex.repsRange} · ${ex.type === "compound" ? "composto ~2–3 min" : "isolador ~60–90 s"}</p>
+          </div>
+          <div class="meta">${escapeHtml(ex.note || "")}</div>
+        </div>
+        <div class="prev">${escapeHtml(prevText)}${prev?.exercise.decision ? `<br><strong>Alvo:</strong> ${escapeHtml(prev.exercise.decision)}` : ""}</div>
         <div class="field">
-          <label>Observações da sessão</label>
-          <textarea id="session-notes" placeholder="Recuperação, dor, execução, ajustes...">${escapeHtml(draft.notes || "")}</textarea>
+          <label>Como anotar a carga</label>
+          <input type="text" data-field="loadLabel" data-ex="${idx}" value="${escapeHtml(ex.loadLabel || "")}" placeholder="ex.: kg/lado">
         </div>
-        <button class="btn btn-primary btn-block" data-action="finish-session">Salvar sessão</button>
+        <div class="field">
+          <label>Carga desta série</label>
+          <div class="stepper">
+            <button class="btn-icon" data-action="bump-load" data-ex="${idx}" data-set="${sIdx}" data-delta="-1">−</button>
+            <input type="number" inputmode="decimal" data-field="loadKg" data-ex="${idx}" data-set="${sIdx}" value="${ex.loads[sIdx]}" step="0.1" placeholder="kg">
+            <button class="btn-icon" data-action="bump-load" data-ex="${idx}" data-set="${sIdx}" data-delta="1">+</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Repetições</label>
+          <div class="stepper">
+            <button class="btn-icon" data-action="bump-reps" data-ex="${idx}" data-set="${sIdx}" data-delta="-1">−</button>
+            <input class="reps-cell" type="number" inputmode="numeric" data-field="reps" data-ex="${idx}" data-set="${sIdx}" value="${ex.sets[sIdx]}" min="0" max="50" placeholder="${max}">
+            <button class="btn-icon" data-action="bump-reps" data-ex="${idx}" data-set="${sIdx}" data-delta="1">+</button>
+          </div>
+        </div>
       </section>
+
+      <div class="session-actions">
+        <button class="btn btn-primary btn-block" data-action="confirm-set">${
+          lastExercise && lastSet ? "Confirmar série e fechar" : lastSet ? "Confirmar e próximo exercício" : "Confirmar série"
+        }</button>
+        ${canGoBack ? `<button class="btn btn-secondary btn-block" data-action="session-back">Voltar</button>` : ""}
+        <button class="btn btn-ghost btn-block" data-action="cancel-session">Cancelar sessão</button>
+      </div>
     `;
   }
 
@@ -633,7 +803,7 @@
                           ${s.exercises
                             .map(
                               (e) =>
-                                `<li><strong>${escapeHtml(e.name)}</strong>: ${escapeHtml(e.loadLabel || e.loadKg + " kg")} · ${e.sets.join(" / ")}${e.decision ? ` — ${escapeHtml(e.decision)}` : ""}</li>`
+                                `<li><strong>${escapeHtml(e.name)}</strong>: ${escapeHtml(formatExerciseLog(e))}${e.decision ? ` — ${escapeHtml(e.decision)}` : ""}</li>`
                             )
                             .join("")}
                         </ul>
@@ -737,7 +907,7 @@
           </select>
         </div>
         <div class="ex-chart chart-card">
-          <p class="muted">${escapeHtml(exercise.name)} · carga</p>
+          <p class="muted">${escapeHtml(exercise.name)} · maior carga</p>
           <canvas id="chart-load" aria-label="Gráfico de carga"></canvas>
         </div>
         <div class="ex-chart chart-card">
@@ -800,7 +970,7 @@
     );
     charts.drawLineChart(
       $("#chart-load"),
-      pointsForExercise((ex) => ex.loadKg),
+      pointsForExercise(exerciseChartLoad),
       { emptyText: "Sem carga ainda", decimals: 1 }
     );
     charts.drawLineChart(
@@ -823,36 +993,53 @@
   }
 
   function decideLoad(ex) {
-    const filled = ex.sets.map((r) => Number(r)).filter((n) => Number.isFinite(n) && n > 0);
+    const normalized = normalizeExercise(ex, ex.setsPlanned);
+    const filled = normalized.sets.map((r) => Number(r)).filter((n) => Number.isFinite(n) && n > 0);
     if (!filled.length) return "Sem dados suficientes.";
     const { max } = parseRepRange(ex.repsRange);
+    const loads = normalized.loads.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+    const varied = loads.length > 1 && loads.some((load) => load !== loads[0]);
     const hitTop = filled.length === ex.setsPlanned && filled.every((n) => n >= max);
+    if (varied) {
+      return hitTop
+        ? `Topo da faixa (${max}) com cargas diferentes entre as séries. Manter essa estrutura e avaliar a série mais pesada.`
+        : `Cargas diferentes entre as séries. Buscar ${Array(ex.setsPlanned).fill(max).join(" / ")} em cada série antes de subir.`;
+    }
     if (hitTop) return `Topo da faixa (${max}) em todas as séries. Na próxima, considerar menor incremento de carga.`;
     return `Manter carga. Buscar ${Array(ex.setsPlanned).fill(max).join(" / ")} antes de subir.`;
   }
 
   async function finishSession() {
     syncDraftMetaFromDom();
-    const incomplete = draft.exercises.some((ex) => ex.sets.some((r) => String(r).trim() === ""));
+    const incomplete = draft.exercises.some((ex) => !exerciseIsComplete(ex));
     if (incomplete && !confirm("Há séries em branco. Salvar mesmo assim?")) return;
+
+    const durationMin =
+      draft.durationMin === "" ? elapsedMinutes(draft.startedAt) : Number(draft.durationMin);
 
     const session = {
       id: `sess-${draft.date}-${draft.workoutId}-${Date.now()}`,
       date: draft.date,
       workoutId: draft.workoutId,
-      durationMin: draft.durationMin === "" ? null : Number(draft.durationMin),
+      durationMin: durationMin === "" ? null : Number(durationMin),
       effort: Number(draft.effort) || null,
       notes: draft.notes || "",
       blockId: state.block.id,
       updatedAt: new Date().toISOString(),
-      exercises: draft.exercises.map((ex) => ({
-        exerciseId: ex.exerciseId,
-        name: ex.name,
-        loadLabel: ex.loadLabel || (ex.loadKg !== "" ? `${ex.loadKg} kg` : ""),
-        loadKg: ex.loadKg === "" ? null : Number(ex.loadKg),
-        sets: ex.sets.map((r) => (String(r).trim() === "" ? null : Number(r))),
-        decision: decideLoad(ex),
-      })),
+      exercises: draft.exercises.map((ex) => {
+        const normalized = normalizeExercise(ex, ex.setsPlanned);
+        const loads = normalized.loads.map((load) => (isBlank(load) ? null : Number(load)));
+        const peak = peakLoad(loads);
+        return {
+          exerciseId: ex.exerciseId,
+          name: ex.name,
+          loadLabel: ex.loadLabel || (peak !== "" ? `${peak} kg` : ""),
+          loadKg: peak === "" ? null : peak,
+          loads,
+          sets: normalized.sets.map((r) => (isBlank(r) ? null : Number(r))),
+          decision: decideLoad({ ...ex, ...normalized }),
+        };
+      }),
     };
 
     await db.putSession(session);
@@ -938,13 +1125,14 @@
       const ex = draft.exercises[Number(exIdx)];
       if (ex) {
         if (el.dataset.field === "loadKg") {
-          ex.loadKg = el.value === "" ? "" : Number(el.value);
-          if (!ex.loadLabel || /kg$/i.test(ex.loadLabel) || ex.loadLabel === "") {
-            ex.loadLabel = ex.loadKg === "" ? "" : `${ex.loadKg} kg`;
+          const sIdx = Number(el.dataset.set);
+          ex.loads[sIdx] = el.value === "" ? "" : Number(el.value);
+          spreadLoadForward(ex, sIdx);
+          if (!ex.loadLabel || /^[\d.,]+\s*kg$/i.test(ex.loadLabel)) {
+            const peak = peakLoad(ex.loads);
+            ex.loadLabel = peak === "" ? "" : `${peak} kg`;
             const labelInput = $(`input[data-field="loadLabel"][data-ex="${exIdx}"]`);
-            if (labelInput && (!labelInput.value || /kg$/i.test(labelInput.value))) {
-              labelInput.value = ex.loadLabel;
-            }
+            if (labelInput) labelInput.value = ex.loadLabel;
           }
         }
         if (el.dataset.field === "loadLabel") ex.loadLabel = el.value;
@@ -991,7 +1179,49 @@
       return;
     }
     if (action === "resume-draft") {
+      draft = normalizeDraft(draft);
       setView("session");
+      return;
+    }
+    if (action === "confirm-set") {
+      draft = normalizeDraft(draft);
+      const current = draft.exercises[draft.currentExercise];
+      const sIdx = draft.currentSet;
+      if (isBlank(current.loads[sIdx]) || isBlank(current.sets[sIdx])) {
+        toast("Preencha a carga e as reps desta série");
+        return;
+      }
+      const lastSet = sIdx >= current.sets.length - 1;
+      if (!lastSet) {
+        draft.currentSet = sIdx + 1;
+        if (isBlank(current.sets[draft.currentSet])) current.loads[draft.currentSet] = current.loads[sIdx];
+      } else if (draft.currentExercise >= draft.exercises.length - 1) {
+        draft.phase = "wrapup";
+        if (draft.durationMin === "") draft.durationMin = elapsedMinutes(draft.startedAt);
+      } else {
+        draft.currentExercise += 1;
+        draft.currentSet = 0;
+      }
+      await persistDraft();
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    if (action === "session-back") {
+      draft = normalizeDraft(draft);
+      if (draft.phase === "wrapup") {
+        draft.phase = "exercise";
+        draft.currentExercise = draft.exercises.length - 1;
+        draft.currentSet = draft.exercises[draft.currentExercise].sets.length - 1;
+      } else if (draft.currentSet > 0) {
+        draft.currentSet -= 1;
+      } else if (draft.currentExercise > 0) {
+        draft.currentExercise -= 1;
+        draft.currentSet = draft.exercises[draft.currentExercise].sets.length - 1;
+      }
+      await persistDraft();
+      render();
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     if (action === "goto-home") {
@@ -1012,12 +1242,17 @@
     }
     if (action === "bump-load") {
       const idx = Number(btn.dataset.ex);
+      const sIdx = Number(btn.dataset.set);
       const ex = draft.exercises[idx];
-      const current = Number(ex.loadKg) || 0;
+      const current = Number(ex.loads[sIdx]) || 0;
       const delta = Number(btn.dataset.delta);
       const step = current >= 20 ? 2.5 : current >= 10 ? 1 : 0.5;
-      ex.loadKg = Math.max(0, Math.round((current + delta * step) * 10) / 10);
-      if (!ex.loadLabel || /kg/i.test(ex.loadLabel)) ex.loadLabel = `${ex.loadKg} kg`;
+      ex.loads[sIdx] = Math.max(0, Math.round((current + delta * step) * 10) / 10);
+      spreadLoadForward(ex, sIdx);
+      if (!ex.loadLabel || /^[\d.,]+\s*kg$/i.test(ex.loadLabel)) {
+        const peak = peakLoad(ex.loads);
+        ex.loadLabel = peak === "" ? "" : `${peak} kg`;
+      }
       await persistDraft();
       render();
       return;
@@ -1127,6 +1362,7 @@
         syncDraftMetaFromDom();
         await persistDraft();
       }
+      if (btn.dataset.view === "session" && draft) draft = normalizeDraft(draft);
       setView(btn.dataset.view);
     });
   });
@@ -1151,7 +1387,7 @@
         await db.replaceAllSessions(state.sessions);
       }
       state.block = bootState.block || { ...defaultBlock };
-      draft = bootState.draft || null;
+      draft = bootState.draft ? normalizeDraft(bootState.draft) : null;
       state.sync.creds = syncApi.loadCreds();
       state.sync.lastSyncAt = await db.getMeta("lastSyncAt", null);
       state.ready = true;

@@ -247,9 +247,52 @@ h3 {
   color: rgba(255, 248, 243, 0.85);
 }
 
+.session-live .app {
+  padding-bottom: 10.5rem;
+}
+
+.session-live .topbar {
+  margin-bottom: 0.55rem;
+}
+
+.session-live .brand {
+  font-size: 1.55rem;
+}
+
+.session-live .card {
+  padding: 0.8rem;
+}
+
+.session-live .card + .card {
+  margin-top: 0.6rem;
+}
+
+.session-head h2 {
+  font-size: 1.55rem;
+}
+
+.session-live .prev {
+  padding: 0.5rem 0.65rem;
+  font-size: 0.8rem;
+}
+
+.compact-field input {
+  min-height: 42px;
+}
+
 .exercise {
   display: grid;
   gap: 0.65rem;
+}
+
+.session-actions {
+  position: sticky;
+  bottom: 4.7rem;
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+  padding: 0.55rem 0 0.15rem;
+  background: linear-gradient(180deg, rgba(243, 238, 230, 0), var(--bg) 28%);
 }
 
 .exercise-head {
@@ -498,14 +541,4 @@ h3 {
   border-radius: 14px;
   background: #f4efe7;
   border: 1px solid var(--line);
-}
-
-@media (max-width: 420px) {
-  .set-row {
-    grid-template-columns: 36px 1fr;
-  }
-
-  .set-row .reps-cell {
-    grid-column: 2;
-  }
 }
